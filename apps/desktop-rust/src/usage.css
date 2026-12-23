@@ -1,0 +1,160 @@
+.ani-usage {
+  --usage-end: 4.4rem;
+  --usage-value: 3.1rem;
+  --usage-accent: var(--app-theme-accent, var(--primary));
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  font-size: 0.8125rem;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+  color: var(--foreground);
+}
+.ani-usage:not(.ani-wide) {
+  max-height: min(32rem, calc(100vh - 5rem));
+}
+.ani-usage .ani-head,
+.ani-usage .ani-identity,
+.ani-usage .ani-legend,
+.ani-usage .ani-full {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+.ani-usage .ani-head {
+  padding: 0.6rem 0.85rem 0.35rem;
+  justify-content: space-between;
+}
+.ani-usage :is(.ani-head, .ani-legend) button,
+.ani-usage .ani-full {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  min-height: 24px;
+  min-width: 24px;
+  color: var(--muted-foreground);
+}
+.ani-usage :is(.ani-head, .ani-legend, .ani-full) svg {
+  width: 14px;
+  height: 14px;
+}
+.ani-usage :is(.ani-head, .ani-legend) button:hover,
+.ani-usage .ani-full:hover {
+  background: var(--accent);
+  color: var(--foreground);
+}
+.ani-usage :is(.ani-head, .ani-legend) button:disabled {
+  opacity: 0.4;
+}
+.ani-usage .ani-legend {
+  color: var(--muted-foreground);
+  font-size: 0.7rem;
+  padding: 0 0.85rem 0.22rem;
+  min-height: 24px;
+}
+.ani-usage .ani-legend span:nth-last-child(2) {
+  margin-left: auto;
+}
+.ani-usage .ani-legend span:last-child {
+  min-width: var(--usage-end);
+  text-align: right;
+}
+.ani-usage .ani-rows {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.ani-usage .ani-account {
+  display: grid;
+  gap: 0.32rem;
+  border-top: 1px solid var(--border);
+  padding: 0.67rem 0.85rem;
+}
+.ani-usage .ani-identity {
+  min-width: 0;
+}
+.ani-usage .ani-email {
+  font-weight: 550;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.ani-usage .ani-plan {
+  max-width: 48%;
+  flex-shrink: 0;
+  margin-left: auto;
+  text-align: right;
+  padding: 0.14rem 0.38rem;
+  border-radius: 5px;
+  color: var(--usage-accent);
+  background: color-mix(in srgb, var(--usage-accent) 9%, transparent);
+  font-size: 0.68rem;
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+.ani-usage .ani-note,
+.ani-usage .ani-empty {
+  font-size: 0.73rem;
+  color: var(--muted-foreground);
+  overflow-wrap: anywhere;
+}
+.ani-usage > .ani-note,
+.ani-usage .ani-empty {
+  padding: 0.4rem 0.85rem 0.75rem;
+}
+.ani-usage .ani-window {
+  display: grid;
+  grid-template-columns: minmax(3.1rem, 23%) minmax(2rem, 1fr) var(--usage-value) var(--usage-end);
+  gap: 0.45rem;
+  align-items: center;
+  font-size: 0.73rem;
+  color: var(--muted-foreground);
+}
+.ani-usage .ani-window span {
+  overflow-wrap: anywhere;
+}
+.ani-usage .ani-window strong {
+  text-align: right;
+  font-weight: 550;
+  color: var(--foreground);
+}
+.ani-usage .ani-window time {
+  text-align: right;
+}
+.ani-usage meter {
+  appearance: none;
+  width: 100%;
+  height: 5px;
+  display: block;
+}
+.ani-usage meter::-webkit-meter-bar {
+  height: 5px;
+  background: var(--secondary);
+  border: none;
+  border-radius: 5px;
+}
+.ani-usage meter::-webkit-meter-optimum-value {
+  background: var(--usage-accent);
+  border-radius: 5px;
+}
+.ani-usage meter[value="100"]::-webkit-meter-optimum-value {
+  background: var(--destructive);
+}
+.ani-usage .ani-full {
+  margin: 0.25rem 0.5rem 0.5rem;
+  padding: 0.35rem;
+  font-size: 0.75rem;
+  flex-shrink: 0;
+}
+.ani-usage .ani-switch {
+  padding: 0.25rem 0.5rem;
+  background: var(--muted);
+  font-size: 0.75rem;
+}
+.ani-wide {
+  margin: 0 auto;
+  max-width: 44rem;
+}
+.ani-wide .ani-head {
+  padding-bottom: 0.85rem;
+}

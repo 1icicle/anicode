@@ -1,0 +1,19 @@
+[package]
+name = "anicode"
+version = "0.2.1"
+edition = "2024"
+publish = false
+
+[dependencies]
+wry = "0.58.2"
+tao = "0.38"
+rfd = "0.18"
+open = "5"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+url = "2"
+win32job = "2"
+windows-sys = { version = "0.61.2", features = ["Win32_UI_Shell", "Win32_System_JobObjects"] }
+
+[profile.release]
+strip = true

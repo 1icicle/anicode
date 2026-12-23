@@ -1,0 +1,164 @@
+/* The workspace keeps its existing header. Only reserve the three caption buttons. */
+html[data-anicode-frame] {
+  --workspace-topbar-height: 40px;
+  --desktop-window-right-resize-inset: 4px;
+  overscroll-behavior-y: contain;
+  --native-titlebar-height: var(--workspace-topbar-height);
+  --caption-width: 138px;
+  --workspace-controls-right: calc(var(--caption-width) + 8px);
+  --workspace-native-controls-inset: var(--workspace-controls-right);
+}
+html[data-anicode-frame="fullscreen"] {
+  --caption-width: 0px;
+  --native-titlebar-height: 0px;
+}
+/* A T3 thread pop-out mirrors root attributes, but owns no Anicode caption. */
+html[data-anicode-frame]:not(:has(> #anicode-caption)) {
+  --caption-width: 0px;
+  --native-titlebar-height: 0px;
+}
+html[data-anicode-frame] header[class*="workspace-topbar-height"]:not([data-chat-header]),
+html[data-anicode-frame]
+  [data-chat-header]:not(:has(> [data-workspace-titlebar-controls].absolute)),
+html[data-anicode-frame] [data-right-panel-tabbar] {
+  padding-right: var(--workspace-controls-right);
+}
+html[data-anicode-frame] [data-right-panel-tabbar].pr-28 {
+  padding-right: calc(var(--caption-width) + 7rem);
+}
+html[data-anicode-frame] [style*="--app-modal-titlebar-height"] {
+  --app-modal-titlebar-height: var(--native-titlebar-height) !important;
+  --app-modal-top-inset: var(--native-titlebar-height) !important;
+  --app-modal-sm-top: max(1.5rem, var(--native-titlebar-height)) !important;
+}
+#anicode-caption {
+  position: fixed;
+  z-index: 2147483646;
+  inset: 0 0 auto auto;
+  display: flex;
+  width: var(--caption-width);
+  height: var(--workspace-topbar-height);
+  color: var(--foreground, #e2e5eb);
+  user-select: none;
+  pointer-events: auto;
+  -webkit-app-region: no-drag;
+}
+#anicode-caption button {
+  display: grid;
+  place-items: center;
+  flex: 1;
+  border: none;
+  border-radius: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  cursor: default;
+}
+#anicode-caption button:hover {
+  background: #858b972a;
+}
+#anicode-caption button:active {
+  background: #858b9745;
+}
+#anicode-caption button:last-child:hover {
+  background: #c42b1c;
+  color: white;
+}
+#anicode-caption button:focus-visible {
+  outline: 2px solid var(--ring, #ffdaeb);
+  outline-offset: -3px;
+}
+#anicode-caption svg {
+  width: 12px;
+  height: 12px;
+  pointer-events: none;
+}
+html[data-anicode-frame="fullscreen"] #anicode-caption,
+html:not([data-anicode-frame="normal"]) #anicode-resize {
+  display: none;
+}
+#anicode-resize > div {
+  position: fixed;
+  z-index: 2147483647;
+  pointer-events: auto;
+}
+#anicode-resize [data-edge*="n"] {
+  top: 0;
+  height: 4px;
+}
+#anicode-resize [data-edge*="s"] {
+  bottom: 0;
+  height: 4px;
+}
+#anicode-resize [data-edge*="w"] {
+  left: 0;
+  width: 4px;
+}
+#anicode-resize [data-edge*="e"] {
+  right: 0;
+  width: 4px;
+}
+#anicode-resize :is([data-edge="n"], [data-edge="s"]) {
+  left: 8px;
+  right: 8px;
+}
+#anicode-resize :is([data-edge="e"], [data-edge="w"]) {
+  top: 8px;
+  bottom: 8px;
+}
+#anicode-resize
+  [data-edge]:is([data-edge^="n"], [data-edge^="s"]):is([data-edge$="e"], [data-edge$="w"]) {
+  width: 8px;
+  height: 8px;
+}
+
+/* Use the active palette and the existing Appearance opacity and blur controls. */
+@media (forced-colors: none) and (prefers-reduced-transparency: no-preference) {
+  html[data-anicode-frame] {
+    --ani-tint: color-mix(in srgb, var(--app-theme-accent, var(--primary)) 7%, transparent);
+    --ani-sheen: linear-gradient(130deg, var(--ani-tint), transparent 47%, #c4caff06);
+    --ani-hairline: color-mix(in srgb, var(--foreground) 10%, transparent);
+    --ani-filter: var(--glass-backdrop-filter, blur(var(--glass-blur)) saturate(125%));
+  }
+  html[data-anicode-frame] [data-slot="sidebar-inner"] {
+    background-color: color-mix(in srgb, var(--sidebar) var(--glass-opacity), transparent);
+    background-image:
+      radial-gradient(ellipse 130% 65% at 0 0, var(--ani-tint), transparent),
+      linear-gradient(165deg, #ffffff05, transparent 35%, #b49ced08);
+    backdrop-filter: var(--ani-filter);
+    box-shadow: inset -1px 0 var(--ani-hairline);
+  }
+  html[data-anicode-frame] [data-chat-header] {
+    background-color: color-mix(in srgb, var(--background) var(--glass-opacity), transparent);
+    background-image: linear-gradient(to bottom, #ffffff05, transparent);
+    backdrop-filter: var(--ani-filter);
+  }
+  html[data-anicode-frame] [data-app-modal] {
+    background-color: color-mix(
+      in srgb,
+      var(--background) max(88%, var(--glass-opacity)),
+      transparent
+    );
+    background-image: radial-gradient(ellipse 90% 60% at 8% 0, var(--ani-tint), transparent);
+    backdrop-filter: var(--ani-filter);
+  }
+  html[data-anicode-frame] [data-slot="settings-group"].rounded-xl,
+  html[data-anicode-frame] [data-slot="composer-host"] {
+    background-image: var(--ani-sheen);
+    border-color: var(--ani-hairline);
+  }
+  html[data-anicode-frame] [data-slot="settings-group"].rounded-xl {
+    background-color: color-mix(in srgb, var(--card) var(--glass-opacity), transparent);
+    box-shadow:
+      inset 0 1px #ffffff08,
+      0 5px 18px #0000000d;
+  }
+  html[data-anicode-frame]
+    :is([data-slot="menu-popup"], [data-slot="popover-popup"], [data-slot="select-popup"]) {
+    backdrop-filter: var(--ani-filter);
+    border-color: var(--ani-hairline);
+  }
+  .ani-usage:not(.ani-wide) {
+    background-image: var(--ani-sheen);
+  }
+}

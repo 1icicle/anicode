@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="256" height="256">
+  <defs>
+    <linearGradient id="base" x2=".8" y2="1">
+      <stop stop-color="#866880"/><stop offset=".52" stop-color="#352337"/><stop offset="1" stop-color="#231d34"/>
+    </linearGradient>
+    <radialGradient id="rose" cx=".12" cy="1" r=".84">
+      <stop stop-color="#f99dbf" stop-opacity=".85"/><stop offset="1" stop-color="#c761a3" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="edge" x2=".36" y2="1">
+      <stop stop-color="#fff5fb"/><stop offset=".46" stop-color="#efb3d4" stop-opacity=".31"/>
+      <stop offset=".82" stop-color="#e4cffa" stop-opacity=".18"/><stop offset="1" stop-color="#ffdeef" stop-opacity=".72"/>
+    </linearGradient>
+    <linearGradient id="pearl" x1="0" y1="0" x2=".3" y2="1">
+      <stop stop-color="#fff"/><stop offset=".54" stop-color="#fff3fa"/><stop offset="1" stop-color="#ffd1e7"/>
+    </linearGradient>
+    <clipPath id="tile"><rect x="1" y="1" width="30" height="30" rx="8"/></clipPath>
+  </defs>
+  <g clip-path="url(#tile)">
+    <rect width="32" height="32" fill="url(#base)"/>
+    <rect width="32" height="32" fill="url(#rose)"/>
+    <path d="M0 0h32v8C23 15 14 9 0 20z" fill="#ffffff" opacity=".12"/>
+    <path d="M0 26C13 19 24 30 32 16v16H0z" fill="#d6c8ff" opacity=".09"/>
+    <path fill="#150b20" opacity=".33" transform="translate(0 1)" d="M4.25 24 13.5 6.5h5l9.25 17.5H22L16 12.1 9.9 24zm8.2 0 2.45-4.75h2.2L19.55 24z"/>
+    <path fill="url(#pearl)" stroke="#fff" stroke-opacity=".6" stroke-width=".38" stroke-linejoin="round" d="M4.25 24 13.5 6.5h5l9.25 17.5H22L16 12.1 9.9 24zm8.2 0 2.45-4.75h2.2L19.55 24z"/>
+  </g>
+  <rect x="1" y="1" width="30" height="30" rx="8" fill="none" stroke="url(#edge)" stroke-width="1.1"/>
+</svg>
