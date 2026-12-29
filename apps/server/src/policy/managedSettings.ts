@@ -26,6 +26,8 @@ const PROJECT_OVERRIDE_KEYS: ReadonlySet<string> = new Set(
  * and can never raise it.
  */
 const UNMANAGEABLE_KEYS: ReadonlySet<string> = new Set([
+  "claudeSystemPromptReplacedAt",
+  "codexDeveloperPromptReplacedAt",
   "projectSettingsOverrides",
   "projectAgentBrowserAccessOverrides",
   "projectAutoPullOverrides",

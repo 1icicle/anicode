@@ -1241,6 +1241,112 @@ const layerSharedApplicationDataPlaneTest = Layer.mergeAll(
   Layer.provide(layerPlatformTest),
 );
 
+for (const [provider, selection, promptKey, otherKey] of [
+  [
+    "Claude",
+    { instanceId: claudeInstanceId, model: "claude-sonnet-4-6" },
+    "claudeSystemPrompt",
+    "codexDeveloperPrompt",
+  ],
+  ["Codex", modelSelection, "codexDeveloperPrompt", "claudeSystemPrompt"],
+] as const) {
+  it.effect(
+    `${provider} starts fresh once after prompt replacement or clearing, preserving visible history`,
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const settings = yield* ServerSettings.ServerSettingsService;
+        const threadId = ThreadId.make(`prompt-replacement-${provider}`);
+        yield* settings.updateSettings({ [promptKey]: "Old instructions" });
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}:create`),
+          threadId,
+          projectId: ProjectId.make(`${threadId}-project`),
+          title: "Prompt replacement",
+          modelSelection: selection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: process.cwd(),
+        });
+        const runFor = Effect.fn(function* (text: string) {
+          const { runs } = yield* orchestrator.getThreadProjection(threadId);
+          return runs.find((run) => run.userMessageId === MessageId.make(`${threadId}:${text}`))!;
+        });
+        const send = Effect.fn(function* (text: string, queued = false) {
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            createdBy: "user",
+            creationSource: "web",
+            threadId,
+            commandId: CommandId.make(`${threadId}:${text}`),
+            messageId: MessageId.make(`${threadId}:${text}`),
+            text,
+            attachments: [],
+            dispatchMode: queued ? { type: "queue_after_active" } : { type: "start_immediately" },
+          });
+          return yield* runFor(text);
+        });
+        const finish = Effect.fn(function* (text: string) {
+          const run = yield* runFor(text);
+          yield* eventSink.write({
+            events: [
+              {
+                id: EventId.make(`${threadId}:${text}-done`),
+                type: "run.updated",
+                threadId,
+                runId: run.id,
+                occurredAt: run.requestedAt,
+                payload: { ...run, status: "completed", completedAt: run.requestedAt },
+              },
+            ],
+          });
+        });
+        const first = yield* send("original");
+        yield* finish("original");
+        yield* TestClock.adjust("1 second");
+        yield* settings.updateSettings({
+          [promptKey]: "Old instructions",
+          [otherKey]: "Other provider",
+        });
+        const same = yield* send("same");
+        assert.equal(same.providerThreadId, first.providerThreadId);
+        yield* finish("same");
+        yield* settings.updateSettings({ [promptKey]: "Replacement" });
+        const next = yield* send("replacement");
+        assert.isTrue(next.freshContext);
+        assert.notEqual(next.providerThreadId, first.providerThreadId);
+        assert.isNull(next.contextHandoffId);
+        yield* finish("replacement");
+        const again = yield* send("follow-up");
+        assert.notStrictEqual(again.freshContext, true);
+        assert.equal(again.providerThreadId, next.providerThreadId);
+        const queued = yield* send("queued", true);
+        assert.equal(queued.status, "queued");
+        yield* TestClock.adjust("1 second");
+        yield* settings.updateSettings({ [promptKey]: "" });
+        yield* send("also-queued", true);
+        yield* finish("follow-up");
+        const started = yield* runFor("queued");
+        assert.notEqual(started.status, "queued");
+        assert.isTrue(started.freshContext);
+        assert.notEqual(started.providerThreadId, next.providerThreadId);
+        assert.isNull(started.contextHandoffId);
+        yield* finish("queued");
+        const following = yield* runFor("also-queued");
+        assert.notEqual(following.status, "queued");
+        assert.notStrictEqual(following.freshContext, true);
+        assert.equal(following.providerThreadId, started.providerThreadId);
+        const projection = yield* orchestrator.getThreadProjection(threadId);
+        assert.isTrue(projection.messages.some((message) => message.text === "original"));
+      }).pipe(Effect.provide(Layer.fresh(layerTest))),
+  );
+}
+
 it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
   const seedFailingRollbackThread = (name: string) =>
     Effect.gen(function* () {

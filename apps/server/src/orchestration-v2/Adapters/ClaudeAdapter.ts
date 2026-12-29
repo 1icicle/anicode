@@ -1,4 +1,5 @@
 import * as Layer from "effect/Layer";
+import { PROMPT_FOLLOW_THROUGH } from "../../provider/promptGuidance.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import {
   compactDynamicToolOutput,
@@ -2923,6 +2924,8 @@ export function makeClaudeQueryOptions(input: {
   readonly supportedDialogKinds?: ClaudeQueryOptions["supportedDialogKinds"];
   readonly allowDangerouslySkipPermissions?: boolean;
   readonly appendSystemPromptFileText?: string;
+  readonly claudeSystemPrompt?: string;
+  readonly promptFollowThrough?: boolean;
   // Flag settings, because a user's settings.json env beats the process env in Claude Code.
   readonly toolSearchOverride?: "true";
   /**
@@ -2947,6 +2950,12 @@ export function makeClaudeQueryOptions(input: {
   } = input.settings === undefined
     ? {}
     : parseCliArgs(input.settings.launchArgs, claudeLaunchArgParseOptions).flags;
+  const customPrompt = input.claudeSystemPrompt?.trim() ? input.claudeSystemPrompt : undefined;
+  if (customPrompt !== undefined) {
+    // Only the shared prompt may supply the custom system text for this account.
+    delete extraArgs["system-prompt"];
+    delete extraArgs["system-prompt-file"];
+  }
   // Claude Code overwrites its CLI append text with the SDK's initialize
   // appendSystemPrompt, so launch-argument text has to travel in that value.
   // The CLI puts file text before inline text and trims one trailing newline.
@@ -2999,7 +3008,7 @@ export function makeClaudeQueryOptions(input: {
             compiledSelection.pinnedAlias,
         };
   // A settings file path cannot take extra keys, so it goes through unchanged.
-  const effectiveQuerySettings =
+  const baseQuerySettings =
     (input.toolSearchOverride === undefined &&
       aliasOverrideEnv === undefined &&
       autoCompactWindow === undefined) ||
@@ -3019,6 +3028,10 @@ export function makeClaudeQueryOptions(input: {
               : { ENABLE_TOOL_SEARCH: input.toolSearchOverride }),
           },
         } as ClaudeSdkSettings);
+  const effectiveQuerySettings =
+    customPrompt !== undefined && typeof baseQuerySettings !== "string"
+      ? { ...baseQuerySettings, autoMemoryEnabled: false }
+      : baseQuerySettings;
   const browserInstructions =
     input.mcpServers !== undefined && input.browserToolsAvailable === true;
   const deviceInstructions = input.mcpServers !== undefined && input.deviceToolsAvailable === true;
@@ -3027,6 +3040,22 @@ export function makeClaudeQueryOptions(input: {
       ? { ...input.environment, CLAUDE_CODE_ENABLE_CFC: "1" }
       : input.environment;
   const agentFeedback = input.mcpServers === undefined ? "off" : (input.agentFeedback ?? "off");
+  const runtimeInstructions =
+    buildRuntimeInstructions({
+      harness: "Claude Code",
+      agentFeedback,
+      runtimePolicy: { cwd: input.cwd, workspace: input.workspace },
+    }) +
+    CLAUDE_BACKGROUND_MOVE_INSTRUCTIONS +
+    (input.mcpServers?.[CLAUDE_T3_MCP_SERVER] === undefined
+      ? ""
+      : t3CodeOrchestrationInstructions({
+          widgetRouting: input.homeWidgetsAvailable === true,
+        }) +
+        CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS +
+        CLAUDE_SEND_TO_USER_INSTRUCTIONS +
+        (browserInstructions ? `\n${CLAUDE_BROWSER_INSTRUCTIONS}\n` : "") +
+        (deviceInstructions ? `\n${T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH}\n` : ""));
   const options: ClaudeAgentSdkQueryOptions = {
     model: compiledSelection.apiModelId,
     // T3 names threads; a supplied title skips Claude's redundant naming request.
@@ -3074,32 +3103,30 @@ export function makeClaudeQueryOptions(input: {
     ...(input.settings?.binaryPath
       ? { pathToClaudeCodeExecutable: input.settings.binaryPath }
       : {}),
-    ...(environment === undefined ? {} : { env: environment }),
+    ...(customPrompt !== undefined
+      ? { env: { ...(environment ?? process.env), CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } }
+      : environment === undefined
+        ? {}
+        : { env: environment }),
     ...(input.mcpServers === undefined ? {} : { mcpServers: input.mcpServers }),
-    systemPrompt: {
-      type: "preset" as const,
-      preset: "claude_code" as const,
-      append: [
-        buildRuntimeInstructions({
-          harness: "Claude Code",
-          agentFeedback,
-          runtimePolicy: { cwd: input.cwd, workspace: input.workspace },
-        }) +
-          CLAUDE_BACKGROUND_MOVE_INSTRUCTIONS +
-          (input.mcpServers?.[CLAUDE_T3_MCP_SERVER] === undefined
-            ? ""
-            : t3CodeOrchestrationInstructions({
-                widgetRouting: input.homeWidgetsAvailable === true,
-              }) +
-              CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS +
-              CLAUDE_SEND_TO_USER_INSTRUCTIONS +
-              (browserInstructions ? `\n${CLAUDE_BROWSER_INSTRUCTIONS}\n` : "") +
-              (deviceInstructions
-                ? `\n${T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH}\n`
-                : "")),
-        ...launchAppendSystemPrompt,
-      ].join("\n\n"),
-    },
+    // A snapshot can replay obsolete instructions on resume until the next compaction.
+    systemPrompt:
+      customPrompt !== undefined
+        ? {
+            type: "custom",
+            snapshot: false,
+            prompt: [
+              customPrompt,
+              ...(input.promptFollowThrough === false ? [] : [PROMPT_FOLLOW_THROUGH]),
+              runtimeInstructions,
+            ],
+          }
+        : {
+            type: "preset",
+            preset: "claude_code",
+            snapshot: false,
+            append: [runtimeInstructions, ...launchAppendSystemPrompt].join("\n\n"),
+          },
     ...(deviceInstructions || browserInstructions || input.onStop !== undefined
       ? {
           hooks: {
@@ -6286,6 +6313,8 @@ interface ClaudeLiveQueryContext {
   readonly settingsCwd: string | null;
   readonly launchArgSettings: ClaudeSdkSettings | undefined;
   readonly query: ClaudeAgentSdkQuerySession;
+  readonly claudeSystemPrompt: string;
+  readonly promptFollowThrough: boolean;
   readonly queryPolicyKey: string;
   /** Leaves out what may change without ending background work: folders and renewed tokens. */
   readonly backgroundWorkPolicyKey: string;
@@ -16183,6 +16212,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               (yield* owedWakeTasksForNativeThread(nativeThreadId)).length > 0)
               ? existing.queryPolicyKey
               : openedQueryPolicyKey;
+          const savedPrompts = Option.isSome(serverSettings)
+            ? yield* serverSettings.value.getSettings
+            : undefined;
+          const claudeSystemPrompt = savedPrompts?.claudeSystemPrompt ?? "";
+          const promptFollowThrough =
+            !!claudeSystemPrompt && savedPrompts?.promptFollowThrough !== false;
           const promptSuggestionsSetting = yield* promptSuggestionsEnabled;
           const promptSuggestions = canSuggestPrompt(turnInput) && promptSuggestionsSetting;
           let replaceIdleProcess = false;
@@ -16203,11 +16238,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 nativeThreadId,
                 (yield* Ref.get(wakeBuffers)).get(nativeThreadId)?.messages ?? [],
               ));
-            // The SDK fixes suggestions at launch. Resume with the new option only when no work
+            // The SDK fixes prompts and suggestions at launch. Resume only when no work
             // would be lost, and keep a warm query enabled across automated wakes while the setting is on.
             if (
-              existing.options.promptSuggestions !== promptSuggestions &&
-              (promptSuggestions || !promptSuggestionsSetting) &&
+              (existing.claudeSystemPrompt !== claudeSystemPrompt ||
+                existing.promptFollowThrough !== promptFollowThrough ||
+                (existing.options.promptSuggestions !== promptSuggestions &&
+                  (promptSuggestions || !promptSuggestionsSetting))) &&
               !keepsWork &&
               !heldTurnNotificationsByNativeThread.has(nativeThreadId) &&
               !sessionCronsByNativeThread.has(nativeThreadId) &&
@@ -16351,12 +16388,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           const [appendSystemPromptFileText, startupEnvSettings, claudeInChrome] =
             yield* Effect.all(
               [
-                readClaudeAppendSystemPromptFile({
-                  settings: adapterOptions.settings,
-                  cwd: turnInput.runtimePolicy.cwd,
-                  fileSystem,
-                  path,
-                }),
+                claudeSystemPrompt.trim()
+                  ? Effect.succeed(undefined)
+                  : readClaudeAppendSystemPromptFile({
+                      settings: adapterOptions.settings,
+                      cwd: turnInput.runtimePolicy.cwd,
+                      fileSystem,
+                      path,
+                    }),
                 resolveStartupSettings(turnInput.runtimePolicy.cwd, launchArgSettings),
                 resolveClaudeInChrome(
                   mcpSession?.capabilities?.has("preview") === true,
@@ -16408,6 +16447,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             mcpOverrides.sdkSettings,
           );
           const queryOptions = makeClaudeQueryOptions({
+            claudeSystemPrompt,
+            promptFollowThrough,
             agentFeedback: turnInput.agentFeedback ?? "off",
             modelSelection: turnInput.modelSelection,
             modelCatalog: catalog,
@@ -16546,6 +16587,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           // A new process reads its own compaction point; the old one's is not carried over.
           autoCompactThresholds.delete(nativeThreadId);
           const context: ClaudeLiveQueryContext = {
+            claudeSystemPrompt,
+            promptFollowThrough,
             options: queryOptions,
             runtimePolicy: turnInput.runtimePolicy,
             queryPolicy,

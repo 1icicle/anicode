@@ -1,6 +1,7 @@
 // Loaded in the server package by vite.config.ts, only for the desktop build.
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { join } from "node:path";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -15,7 +16,8 @@ for (const driver of ["codex", "claudeAgent"] as const) {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const dir = yield* fs.makeTempDirectoryScoped({ prefix: "ani-installer-" });
-        const target = dir + (driver === "codex" ? "\\codex.exe" : "\\claude.exe");
+        const binary = driver === "codex" ? "codex" : "claude";
+        const target = join(dir, process.platform === "win32" ? binary + ".exe" : binary);
         const service = yield* Installer.make({
           scriptCommand: () => ({
             command: process.execPath,

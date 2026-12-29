@@ -1,12 +1,13 @@
-#![windows_subsystem = "windows"]
+#![cfg_attr(windows, windows_subsystem = "windows")]
 #![deny(unsafe_code)]
 
-mod service;
+use anicode_service as service;
+#[cfg(windows)]
 mod shell;
 mod theme;
 
 use serde::{Deserialize, Serialize};
-use service::{Profile, Result, Service, same_origin};
+use service::{Desktop, Result, same_origin};
 use std::{
     env, fs,
     path::{Path, PathBuf},
@@ -16,11 +17,15 @@ use tao::{
     dpi::LogicalSize,
     event::{Event, WindowEvent},
     event_loop::{ControlFlow, EventLoopBuilder},
-    platform::{run_return::EventLoopExtRunReturn, windows::WindowBuilderExtWindows},
+    platform::run_return::EventLoopExtRunReturn,
     window::{Fullscreen, ResizeDirection, Theme, WindowBuilder},
 };
 use url::Url;
-use wry::{NewWindowResponse, WebContext, WebViewBuilder, WebViewBuilderExtWindows};
+use wry::{NewWindowResponse, WebContext, WebViewBuilder};
+#[cfg(target_os = "linux")]
+use {tao::platform::unix::WindowExtUnix, wry::WebViewBuilderExtUnix};
+#[cfg(windows)]
+use {tao::platform::windows::WindowBuilderExtWindows, wry::WebViewBuilderExtWindows};
 
 const TITLE: &str = "Anicode";
 #[derive(Serialize, Deserialize)]
@@ -79,6 +84,7 @@ fn launch_workspace(input: Option<PathBuf>) -> Result<Option<PathBuf>> {
     Ok(Some(path))
 }
 
+#[cfg(windows)]
 fn local_directory(raw: &str) -> Option<&Path> {
     use std::path::{Component, Prefix};
     let path = Path::new(raw);
@@ -87,6 +93,12 @@ fn local_directory(raw: &str) -> Option<&Path> {
     };
     (matches!(prefix.kind(), Prefix::Disk(_)) && path.is_absolute() && !raw.contains('\0'))
         .then_some(path)
+}
+
+#[cfg(target_os = "linux")]
+fn local_directory(raw: &str) -> Option<&Path> {
+    let path = Path::new(raw);
+    (path.is_absolute() && !raw.contains('\0')).then_some(path)
 }
 
 fn resize_direction(command: &str) -> Option<ResizeDirection> {
@@ -142,49 +154,42 @@ fn main() {
 fn run(check: bool) -> Result<()> {
     // The host, WebView2 and the local service inherit a single outer job. The
     // service's separate kill-on-close job must never own the UI or external apps.
+    #[cfg(windows)]
     let group = shell::register();
-    let home = if check {
-        env::temp_dir().join(format!("Anicode-Test-{}", std::process::id()))
-    } else {
-        PathBuf::from(
-            env::var_os("LOCALAPPDATA")
-                .ok_or("Windows could not locate your local data folder.")?,
-        )
-        .join(TITLE)
-    };
-    let profile = Profile::open(home)?;
+    let mut desktop = Desktop::open(check)?;
     let mut workspace = if check {
-        let demo = profile.home.join("Anicode empty project");
+        let demo = desktop.home.join("Anicode empty project");
         fs::create_dir_all(&demo)?;
         launch_workspace(Some(demo))?
     } else {
         launch_workspace(env::args_os().nth(1).map(PathBuf::from))?
     };
-    let pref_file = profile.home.join("window.json");
+    let pref_file = desktop.home.join("window.json");
     let mut prefs = Preferences::read(&pref_file);
-    let (mut service, url) = Service::start(&profile)?;
     let mut event_loop = EventLoopBuilder::<Action>::with_user_event().build();
-    let window = WindowBuilder::new()
+    let builder = WindowBuilder::new()
         .with_title(TITLE)
         .with_theme(Some(Theme::Dark))
         .with_decorations(false)
-        .with_undecorated_shadow(true)
         .with_inner_size(LogicalSize::new(prefs.width, prefs.height))
         .with_min_inner_size(LogicalSize::new(720, 480))
         .with_window_icon(Some(theme::icon(32)?))
-        .with_taskbar_icon(Some(theme::icon(64)?))
         .with_maximized(prefs.maximized && !check)
-        .with_visible(false)
-        .build(&event_loop)?;
-    let mut context = WebContext::new(Some(profile.home.join("WebView2")));
-    let source = service.origin.clone();
+        .with_visible(false);
+    #[cfg(windows)]
+    let builder = builder
+        .with_undecorated_shadow(true)
+        .with_taskbar_icon(Some(theme::icon(64)?));
+    let window = builder.build(&event_loop)?;
+    let storage = if cfg!(windows) { "WebView2" } else { "WebKit" };
+    let mut context = WebContext::new(Some(desktop.home.join(storage)));
+    let source = desktop.origin.clone();
     let local = source.clone();
     let trusted = source.clone();
     let events = event_loop.create_proxy();
     let titles = events.clone();
-    let view = WebViewBuilder::new_with_web_context(&mut context)
-        .with_url(url)
-        .with_theme(wry::Theme::Dark)
+    let builder = WebViewBuilder::new_with_web_context(&mut context)
+        .with_url(&desktop.url)
         .with_background_color((8, 7, 8, 255))
         .with_initialization_script(theme::init(&source, check)?)
         .with_document_title_changed_handler(move |title| {
@@ -216,13 +221,17 @@ fn run(check: bool) -> Result<()> {
             } else if request.body().len() <= 24 {
                 let _ = events.send_event(Action::Shortcut(request.into_body()));
             }
-        })
-        .build(&window)?;
+        });
+    #[cfg(windows)]
+    let view = builder.with_theme(wry::Theme::Dark).build(&window)?;
+    // Embedding in Tao's GTK container works with both Wayland and X11.
+    #[cfg(target_os = "linux")]
+    let view = builder.build_gtk(window.default_vbox().ok_or("Missing GTK container")?)?;
     view.zoom(f64::from(prefs.zoom) / 100.)?;
-    if !check {
-        window.set_visible(true);
-        let _ = view.focus();
-    }
+    // Use the same visible surface for smoke tests so both engines perform normal
+    // rendering, focus and layout while we exercise the desktop controls.
+    window.set_visible(true);
+    let _ = view.focus();
     let mut rendered = false;
     let mut frame_state = None;
     let deadline = Instant::now() + Duration::from_secs(90);
@@ -231,7 +240,7 @@ fn run(check: bool) -> Result<()> {
     event_loop.run_return(|event, _, control| {
         *control = ControlFlow::WaitUntil(next_poll);
         if Instant::now() >= next_poll {
-            if !matches!(service.running(), Ok(true)) {
+            if !matches!(desktop.running(), Ok(true)) {
                 stopped = true;
                 *control = ControlFlow::Exit;
                 return;
@@ -289,7 +298,7 @@ fn run(check: bool) -> Result<()> {
                         (id, serde_json::json!(opened))
                     }
                 };
-                if view.url().is_ok_and(|url| same_origin(&url, &service.origin)) {
+                if view.url().is_ok_and(|url| same_origin(&url, &desktop.origin)) {
                     let _ = view.evaluate_script(&format!(
                         "window.dispatchEvent(new CustomEvent('anicode-reply',{{detail:[{id},{result}]}}))"
                     ));
@@ -297,7 +306,7 @@ fn run(check: bool) -> Result<()> {
             }
             Event::UserEvent(Action::Shortcut(command)) => match command.as_str() {
                 message if check && message.starts_with("test:") => {
-                    fs::write(profile.home.join("step.txt"), message).ok();
+                    fs::write(desktop.home.join("step.txt"), message).ok();
                     if message == "test:desktop-only" {
                         *control = ControlFlow::Exit;
                     }
@@ -344,11 +353,12 @@ fn run(check: bool) -> Result<()> {
             _ => {}
         }
     });
+    #[cfg(windows)]
     if check && rendered {
         shell::check_group(&group?)?;
     }
     drop(view);
-    drop(service);
+    drop(desktop);
     if stopped {
         return Err("The local T3 service stopped. Restart the app to reconnect.".into());
     }
@@ -375,7 +385,14 @@ mod tests {
     }
     #[test]
     fn folder_hints_only_accept_absolute_disk_paths() {
+        #[cfg(windows)]
         assert!(local_directory(r"C:\Users\Example").is_some());
+        #[cfg(target_os = "linux")]
+        {
+            assert!(local_directory("/home/user/A project").is_some());
+            assert!(local_directory("/home/invalid\0path").is_none());
+            assert!(local_directory(r"C:\Users\Example").is_none());
+        }
         for path in [
             r"\\remote\share",
             r"..\project",

@@ -161,7 +161,10 @@ import {
   codexDecodedAudioBytes,
   isCodexAudio,
 } from "../../provider/CodexAudio.ts";
-import { buildCodexAdditionalContext } from "../../provider/CodexDeveloperInstructions.ts";
+import {
+  buildCodexAdditionalContext,
+  buildCodexDeveloperPrompt,
+} from "../../provider/CodexDeveloperInstructions.ts";
 import {
   describeMcpElicitation,
   persistableCodexMcpTool,
@@ -996,6 +999,8 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapter.buildCodexTurnS
     readonly modelSelection: ModelSelection;
     readonly models?: ReadonlyArray<ServerProviderModel>;
     readonly hasT3Mcp?: boolean;
+    readonly developerPrompt?: string;
+    readonly promptFollowThrough?: boolean;
     readonly agentFeedback?: AgentFeedbackMode;
     readonly browserToolsAvailable?: boolean;
     readonly deviceToolsAvailable?: boolean;
@@ -1055,16 +1060,19 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapter.buildCodexTurnS
       workspaceInstructions === ""
         ? undefined
         : { t3_code_workspace: { kind: "application" as const, value: workspaceInstructions } };
-    const additionalContext =
-      t3Context === undefined &&
-      workspaceContext === undefined &&
-      Object.keys(appContext).length === 0
-        ? undefined
-        : { ...t3Context, ...workspaceContext, ...appContext };
+    // Codex only rebuilds thread-level developerInstructions after compaction on a
+    // resumed chat. Application context reaches the developer role on the next turn,
+    // even in existing chats and when the account has no T3 MCP server.
+    const additionalContext = {
+      ...t3Context,
+      ...workspaceContext,
+      ...appContext,
+      ...buildCodexDeveloperPrompt(input.developerPrompt, input.promptFollowThrough),
+    };
     return yield* decodeCodexTurnStartParams({
       threadId: input.nativeThreadId,
       input: input.codexInput,
-      ...(additionalContext ? { additionalContext } : {}),
+      ...(Object.keys(additionalContext).length > 0 ? { additionalContext } : {}),
       cwd: input.runtimePolicy.cwd,
       model: input.modelSelection.model,
       // Catalogues can default summaries to "none", and turn/start overrides the user's config,
@@ -9348,7 +9356,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 }),
               }).pipe(withAppServerDeadline("thread/resume"));
             }
+            const { codexDeveloperPrompt: developerPrompt, promptFollowThrough } =
+              yield* serverSettings.getSettings;
+            const previous = (yield* Ref.get(additionalContextByThread)).get(threadId);
             const turnStartParams = yield* buildCodexTurnStartParams({
+              ...(developerPrompt || previous?.["anicode_developer_prompt"]
+                ? { developerPrompt, promptFollowThrough }
+                : {}),
               cyberAccess: codexCyberAccess(models, turnInput.modelSelection.model),
               models,
               nativeThreadId: threadId,

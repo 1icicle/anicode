@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
 
 import { DEFAULT_READ_ALOUD_SETTINGS } from "./readAloud.ts";
+import { AuthProvidersManageScope } from "./auth.ts";
 import { type CommandId, ProjectId } from "./baseSchemas.ts";
 import {
   ProviderDriverKind,
@@ -13,6 +14,7 @@ import {
   ClaudeSettings,
   DEFAULT_SERVER_SETTINGS,
   requiredScopesForProjectMutation,
+  requiredScopesForServerSettingsPatch,
   resolveIdleCompaction,
   resolveProjectProviderInstanceEnabled,
   resolveProviderInstanceEnabled,
@@ -37,6 +39,25 @@ const decodeServerSettingsPatch = Schema.decodeUnknownSync(ServerSettingsPatch);
 const encodeServerSettings = Schema.encodeSync(ServerSettings);
 const encodeServerSettingsPatch = Schema.encodeSync(ServerSettingsPatch);
 const decodeClaudeSettings = Schema.decodeUnknownSync(ClaudeSettings);
+
+describe("shared provider prompts", () => {
+  it("applies saved preferences directly by default and protects changes", () => {
+    expect(decodeServerSettings({}).promptFollowThrough).toBe(true);
+    const patch = decodeServerSettingsPatch({ promptFollowThrough: false });
+    expect(patch.promptFollowThrough).toBe(false);
+    expect(requiredScopesForServerSettingsPatch(patch)).toEqual([AuthProvidersManageScope]);
+  });
+
+  for (const key of ["claudeSystemPrompt", "codexDeveloperPrompt"] as const) {
+    it(`keeps ${key} optional, multiline and restricted to provider managers`, () => {
+      expect(decodeServerSettings({})[key]).toBe("");
+      const patch = decodeServerSettingsPatch({ [key]: "  First line\nSecond line  " });
+      expect(patch[key]).toBe("  First line\nSecond line  ");
+      expect(requiredScopesForServerSettingsPatch(patch)).toEqual([AuthProvidersManageScope]);
+      expect(decodeServerSettingsPatch({ [key]: "" })[key]).toBe("");
+    });
+  }
+});
 
 describe("storage cleanup settings", () => {
   it("keeps cleanup disabled for existing installations", () => {

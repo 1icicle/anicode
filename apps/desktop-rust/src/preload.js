@@ -1,4 +1,4 @@
-function initAnicode(origin, theme, test, frameStyle) {
+function initAnicode(origin, theme, test, platform, frameStyle) {
   if (window.top !== window || location.origin !== origin) return;
   const pending = new Map();
   let sequence = 0;
@@ -29,7 +29,7 @@ function initAnicode(origin, theme, test, frameStyle) {
     workspaceTaken = true;
     activationListener({
       version: 1,
-      platform: "win32",
+      platform,
       type: "open-workspace",
       requestId: crypto.randomUUID(),
       workspaceRoot,
@@ -180,19 +180,28 @@ function initAnicode(origin, theme, test, frameStyle) {
 
   if (test) {
     window.addEventListener("DOMContentLoaded", () => {
-      const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
       // T3 normalizes custom colors to OKLCH. Compare the actual painted sRGB channels.
+      // Sample each token when it changes. A long-lived offscreen canvas can lose
+      // its graphics context while the test moves between different pages.
+      const verifiedColors = new Map();
       function matches(color, expected) {
+        const key = expected.join(",");
+        if (verifiedColors.get(key) === color) return true;
         if (!CSS.supports("color", color)) return false;
+        const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
         ctx.fillStyle = color;
         ctx.fillRect(0, 0, 1, 1);
         const actual = ctx.getImageData(0, 0, 1, 1).data;
-        return expected.every((v, i) => Math.abs(actual[i] - v) <= 1);
+        if (!expected.every((v, i) => Math.abs(actual[i] - v) <= 1)) return false;
+        verifiedColors.set(key, color);
+        return true;
       }
       let skipped = false;
       let checked = false;
       let openedTerminal = false;
       let openedThreads = false;
+      let promptStep = 0;
+      let pluginStep = 0;
       let browserStep = 0;
       let usageStep = 0;
       let lastCheck;
@@ -204,12 +213,11 @@ function initAnicode(origin, theme, test, frameStyle) {
         const root = document.documentElement;
         if (location.pathname === "/pair") return step("pair");
         const style = getComputedStyle(root);
-        if (
-          root.dataset.themeId !== theme.id ||
-          !matches(style.getPropertyValue("--app-theme-canvas").trim(), [8, 7, 8]) ||
-          !matches(style.getPropertyValue("--app-theme-accent").trim(), [255, 218, 235])
-        )
-          return step("theme");
+        if (root.dataset.themeId !== theme.id) return step("theme-id");
+        if (!matches(style.getPropertyValue("--app-theme-canvas").trim(), [8, 7, 8]))
+          return step("theme-canvas");
+        if (!matches(style.getPropertyValue("--app-theme-accent").trim(), [255, 218, 235]))
+          return step("theme-accent");
         const caption = document.getElementById("anicode-caption");
         const bounds = caption.getBoundingClientRect();
         if (
@@ -226,6 +234,7 @@ function initAnicode(origin, theme, test, frameStyle) {
             (b) => b.textContent.trim() === "Start without an agent",
           );
           if (!skip) return step("welcome");
+          step("onboarding");
           skipped = true;
           skip.click();
           return;
@@ -332,9 +341,113 @@ function initAnicode(origin, theme, test, frameStyle) {
           threads.click();
           return;
         }
-        if (browserStep === 0) {
+        if (promptStep === 0) {
           if (!document.querySelector('[aria-label="Switch accounts at usage limits"]'))
             return step("limits");
+          const providers = document.querySelector('[data-settings-section="/settings/providers"]');
+          if (!providers) return step("providers-route");
+          promptStep++;
+          providers.click();
+          return;
+        }
+        if (promptStep === 1 || promptStep === 2) {
+          step("prompt-typing");
+          const label = promptStep === 1 ? "Claude system prompt" : "Codex developer prompt";
+          const field = document.querySelector(`textarea[aria-label="${label}"]`);
+          if (!field || field.disabled) return step("prompt-field");
+          if (promptStep === 1) {
+            const follow = document.querySelector(
+              '[aria-label="Follow saved instructions without reconfirming"]',
+            );
+            if (follow?.getAttribute("aria-checked") !== "true") return step("prompt-default");
+            follow.click();
+          }
+          const setter = Object.getOwnPropertyDescriptor(
+            HTMLTextAreaElement.prototype,
+            "value",
+          ).set;
+          setter.call(field, label + "\nSecond line");
+          field.dispatchEvent(new Event("input", { bubbles: true }));
+          promptStep++;
+          return;
+        }
+        if (promptStep === 5 || promptStep === 6) {
+          step("prompt-files");
+          const label = promptStep === 5 ? "Claude system prompt" : "Codex developer prompt";
+          const files = new DataTransfer();
+          files.items.add(new File(["# Rules\r\n    Keep spacing.\r\n"], "rules.md"));
+          files.items.add(new File(["Extra notes 🐦"], "notes.txt"));
+          if (promptStep === 5) {
+            const picker = document.querySelector(
+              `input[type=file][aria-label="Import files for ${label}"]`,
+            );
+            if (!picker?.multiple || picker.disabled) return step("prompt-picker");
+            picker.files = files.files;
+            picker.dispatchEvent(new Event("change", { bubbles: true }));
+          } else {
+            const field = document.querySelector(`textarea[aria-label="${label}"]`);
+            if (!field || field.disabled) return step("prompt-drop");
+            field.dispatchEvent(
+              new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: files }),
+            );
+          }
+          promptStep++;
+          return;
+        }
+        if (promptStep <= 8) {
+          const imported = promptStep >= 7;
+          const saved = promptStep === 4 || promptStep === 8;
+          for (const label of ["Claude system prompt", "Codex developer prompt"]) {
+            const field = document.querySelector(`textarea[aria-label="${label}"]`);
+            const expected = imported
+              ? "# Rules\n    Keep spacing.\n\nExtra notes 🐦"
+              : label + "\nSecond line";
+            if (field?.value !== expected) return step("prompt-import");
+          }
+          const save = Array.from(document.querySelectorAll("button")).find(
+            (b) => b.textContent.trim() === "Save prompts",
+          );
+          if (!save || save.disabled !== saved) return step("prompt-save");
+          if (!saved) save.click();
+          promptStep++;
+          return;
+        }
+        if (browserStep === 0 && !document.querySelector('[aria-label="Plugin account"]'))
+          return step("plugin-picker");
+        if (platform === "linux" && pluginStep < 3) {
+          const picker = document.querySelector('[aria-label="Plugin account"]');
+          const claude = Array.from(picker.options).find((o) => o.textContent.startsWith("Claude"));
+          if (!claude) return step("plugin-account");
+          if (picker.value !== claude.value) {
+            picker.value = claude.value;
+            picker.dispatchEvent(new Event("change", { bubbles: true }));
+            return;
+          }
+          const button = (name) =>
+            Array.from(document.querySelectorAll("button")).find(
+              (b) => b.textContent.trim() === name && !b.disabled,
+            );
+          if (pluginStep === 0) {
+            const show = button("Show plugins");
+            if (!show) return step("plugin-list");
+            pluginStep++;
+            show.click();
+            return;
+          }
+          // Only mutate the fake CLI in smoke.py, even when launched manually.
+          if (pluginStep === 1) {
+            const install = button("Install Ponytail");
+            if (!document.body.textContent.includes("demo@anicode-smoke") || !install)
+              return step("plugin-fixture");
+            pluginStep++;
+            install.click();
+            return;
+          }
+          if (!document.body.textContent.includes("ponytail@ponytail"))
+            return step("plugin-install");
+          pluginStep++;
+        }
+        if (browserStep === 0) {
           const browser = document.querySelector('[data-settings-section="/settings/browser"]');
           if (!browser) return step("browser-route");
           browserStep++;

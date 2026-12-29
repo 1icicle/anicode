@@ -48,7 +48,7 @@ import {
   type OrchestrationV2PendingBackgroundTask,
   OrchestrationV2ProviderThread,
 } from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ClaudeSettings } from "@t3tools/contracts/settings";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -110,6 +110,7 @@ import {
 import { ClaudeSettingsLaunchArgError } from "../../provider/Drivers/ClaudeSkills.ts";
 import { resolveProviderCatalog } from "../../provider/ModelManifest.ts";
 import * as ProviderInstallationGate from "../../provider/ProviderInstallationGate.ts";
+import * as ServerSettings from "../../serverSettings.ts";
 import { withInlineContext } from "../ContextHandoffDelivery.ts";
 import { WorkflowAgentTranscriptReadObserver } from "../workflowAgentTranscript.ts";
 import * as ClaudeAdapter from "./ClaudeAdapter.ts";
@@ -190,6 +191,7 @@ const wakeTurnInit = F.init();
 const wakeResult = F.result({ result: WAKE_ASSISTANT_TEXT, origin: { kind: "task-notification" } });
 
 interface ClaudeHarnessOptions {
+  readonly instanceId?: ProviderInstanceId;
   readonly settings?: ClaudeSettings;
   readonly environment?: NodeJS.ProcessEnv;
   readonly modelCatalog?: Effect.Effect<ClaudeModelCatalog>;
@@ -259,7 +261,7 @@ const makeClaudeHarness = Effect.fn("ClaudeAdapter.test.makeHarness")(function* 
   const continuationRequests: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
   const continuationChanges = yield* PubSub.unbounded<void>();
   const adapter = yield* ClaudeAdapter.makeClaudeAdapter({
-    instanceId: ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID,
+    instanceId: options.instanceId ?? ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID,
     settings: options.settings ?? DEFAULT_CLAUDE_SETTINGS,
     environment: options.environment ?? {},
     attachmentsDir,
@@ -286,7 +288,10 @@ const makeClaudeHarness = Effect.fn("ClaudeAdapter.test.makeHarness")(function* 
   });
 
   const threadId = options.threadId ?? ThreadId.make("thread-claude-test");
-  const baseModelSelection = options.modelSelection ?? CLAUDE_TEST_MODEL_SELECTION;
+  const baseModelSelection = options.modelSelection ?? {
+    ...CLAUDE_TEST_MODEL_SELECTION,
+    instanceId: adapter.instanceId,
+  };
   const baseRuntimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
     ...CLAUDE_TEST_RUNTIME_POLICY,
     ...options.runtimePolicy,
@@ -578,6 +583,72 @@ it.effect("keeps the newer MCP catalog across sessions and excludes echoed crede
 );
 
 describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () => {
+  it.effect(
+    "replaces the system preset and CLI prompts across accounts and disables automatic memory",
+    () =>
+      Effect.gen(function* () {
+        const settings = yield* ServerSettings.ServerSettingsService;
+        const prompt = "Prefer short answers.\nUse metric units.";
+        yield* settings.updateSettings({
+          claudeSystemPrompt: prompt,
+          codexDeveloperPrompt: "Codex only",
+        });
+        const first = yield* makeClaudeHarness({
+          settings: { ...DEFAULT_CLAUDE_SETTINGS, launchArgs: '--append-system-prompt "From CLI"' },
+        });
+        const added = yield* makeClaudeHarness({
+          instanceId: ProviderInstanceId.make("claude-work"),
+          threadId: ThreadId.make("thread-work"),
+          settings: {
+            ...DEFAULT_CLAUDE_SETTINGS,
+            launchArgs:
+              '--system-prompt "Old inline text" --system-prompt-file old.md --append-system-prompt-file missing.md',
+          },
+        });
+        const checkCustom = (h: typeof first, expected: string) => {
+          const options = h.claude.latestOptions();
+          const system = options?.systemPrompt;
+          assert.propertyVal(system, "type", "custom");
+          assert.propertyVal(system, "snapshot", false);
+          const parts = (system as { prompt: string[] }).prompt;
+          assert.equal(parts[0], expected);
+          assert.notInclude(parts.join("\n"), "From CLI");
+          assert.notInclude(parts.join("\n"), "Codex only");
+          assert.isUndefined(options?.extraArgs?.["system-prompt"]);
+          assert.isUndefined(options?.extraArgs?.["system-prompt-file"]);
+          assert.isUndefined(options?.extraArgs?.["append-system-prompt-file"]);
+          assert.propertyVal(options?.settings, "autoMemoryEnabled", false);
+          assert.equal(options?.env?.CLAUDE_CODE_DISABLE_AUTO_MEMORY, "1");
+        };
+        for (const h of [first, added]) {
+          yield* h.startTurn("First request");
+          checkCustom(h, prompt);
+          assert.include(JSON.stringify(h.claude.latestOptions()?.systemPrompt), "reconfirm");
+          yield* h.finishTurn();
+        }
+        const revised = "# Updated\n    Keep indentation.";
+        yield* settings.updateSettings({ claudeSystemPrompt: revised, promptFollowThrough: false });
+        yield* first.startTurn("Apply the new prompt");
+        checkCustom(first, revised);
+        assert.notInclude(JSON.stringify(first.claude.latestOptions()?.systemPrompt), "reconfirm");
+        assert.notInclude(
+          JSON.stringify(first.claude.latestOptions()?.systemPrompt),
+          "Prefer short answers.",
+        );
+        yield* first.finishTurn();
+        yield* settings.updateSettings({ claudeSystemPrompt: "" });
+        yield* first.startTurn("Next request");
+        const restored = first.claude.latestOptions()?.systemPrompt;
+        assert.propertyVal(restored, "type", "preset");
+        assert.isTrue((restored as { append: string }).append.endsWith("From CLI"));
+        assert.notInclude(JSON.stringify(restored), "# Updated");
+        yield* first.finishTurn();
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(Layer.merge(layerAdapterTest, ServerSettings.layerTest())),
+      ),
+  );
+
   it.each([
     {
       name: "an interrupted reply",

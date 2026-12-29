@@ -1,3 +1,4 @@
+import { PROMPT_FOLLOW_THROUGH } from "./promptGuidance.ts";
 import type { AgentFeedbackMode } from "@t3tools/contracts/settings";
 import type { V2AdditionalContextEntry } from "effect-codex-app-server/schema";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
@@ -62,5 +63,45 @@ export function buildCodexAdditionalContext(
       value: buildRuntimeInstructions({ harness: "Codex", ...runtime }),
     },
     ...(tools ? { t3_code_tools: { kind: "application", value: tools } } : {}),
+  };
+}
+
+/**
+ * Codex remembers application entries as developer messages, sending changes only.
+ * Keep each section within the byte limit, in key order, without splitting a code point.
+ * An explicit clear supersedes older instructions still present in the conversation.
+ */
+export function buildCodexDeveloperPrompt(
+  prompt: string | undefined,
+  promptFollowThrough = true,
+): Record<string, V2AdditionalContextEntry> {
+  if (prompt === undefined) return {};
+  const bytes = Buffer.from(prompt);
+  const sections: string[] = [];
+  for (let start = 0; start < bytes.length;) {
+    let end = Math.min(start + CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES, bytes.length);
+    if (end < bytes.length) {
+      const part = bytes.subarray(start, end);
+      const newline = part.lastIndexOf(10);
+      const split = newline >= part.length / 2 ? newline : part.lastIndexOf(32);
+      if (split >= part.length / 2) end = start + split + 1;
+      else while ((bytes[end]! & 0xc0) === 0x80) end--;
+    }
+    sections.push(bytes.toString("utf8", start, end));
+    start = end;
+  }
+  return {
+    anicode_developer_prompt: {
+      kind: "application",
+      value: sections.length
+        ? `Follow the current Anicode developer instructions in sections 1 to ${sections.length} on every turn. They supersede all earlier Anicode prompt sections.${promptFollowThrough ? " " + PROMPT_FOLLOW_THROUGH : ""}`
+        : "The Anicode developer prompt was cleared. Disregard previous Anicode prompt sections.",
+    },
+    ...Object.fromEntries(
+      sections.map((value, index) => [
+        `anicode_developer_prompt_${String(index + 1).padStart(4, "0")}`,
+        { kind: "application" as const, value },
+      ]),
+    ),
   };
 }

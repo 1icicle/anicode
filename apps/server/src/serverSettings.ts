@@ -28,6 +28,7 @@ import {
 import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -174,6 +175,31 @@ const normalizeServerSettings = (
         }),
     ),
   );
+
+// Persist the cutoff alongside the new value without retaining any prior prompt text.
+function withPromptReplacementTimes(current: ServerSettings | undefined, next: ServerSettings) {
+  // On the first load of an older profile, isolate conversations that used the old prompt format.
+  const guidanceChanged =
+    current !== undefined && current.promptFollowThrough !== next.promptFollowThrough;
+  const claude =
+    current === undefined
+      ? next.claudeSystemPromptReplacedAt === undefined && next.claudeSystemPrompt.trim() !== ""
+      : current.claudeSystemPrompt !== next.claudeSystemPrompt ||
+        (guidanceChanged && next.claudeSystemPrompt.trim() !== "");
+  const codex =
+    current === undefined
+      ? next.codexDeveloperPromptReplacedAt === undefined && next.codexDeveloperPrompt.trim() !== ""
+      : current.codexDeveloperPrompt !== next.codexDeveloperPrompt ||
+        (guidanceChanged && next.codexDeveloperPrompt.trim() !== "");
+  if (!claude && !codex) return Effect.succeed(next);
+  return Clock.currentTimeMillis.pipe(
+    Effect.map((now): ServerSettings => ({
+      ...next,
+      ...(claude ? { claudeSystemPromptReplacedAt: now } : {}),
+      ...(codex ? { codexDeveloperPromptReplacedAt: now } : {}),
+    })),
+  );
+}
 
 export interface SettingsClient {
   readonly secretReferences: boolean;
@@ -477,6 +503,7 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
         if (guard && !guard(current)) return resolveTextGenerationProvider(current);
         return yield* update(current).pipe(
           Effect.flatMap(normalizeServerSettings),
+          Effect.flatMap((next) => withPromptReplacementTimes(current, next)),
           Effect.tap((nextSettings) => Ref.set(currentSettingsRef, nextSettings)),
           Effect.map(resolveTextGenerationProvider),
           Effect.tap((resolved) => PubSub.publish(changesPubSub, resolved)),
@@ -1270,7 +1297,9 @@ const make = Effect.gen(function* () {
       ? migrateLegacySourceControlSettings(folded, legacySourceControl)
       : { settings: folded, secretMoves: [] };
     const migrated = settingsFileTrusted
-      ? yield* moveInlineSettingsSecrets(sourceControlMigration.settings)
+      ? yield* moveInlineSettingsSecrets(sourceControlMigration.settings).pipe(
+          Effect.flatMap((next) => withPromptReplacementTimes(undefined, next)),
+        )
       : folded;
     if (
       migrated !== loaded ||
@@ -1647,7 +1676,9 @@ const make = Effect.gen(function* () {
           current,
           withoutRemovedSecretProviderReferences(current, vettedProviders.settings),
         );
-        const next = yield* normalizeServerSettings(persisted.settings);
+        const next = yield* normalizeServerSettings(persisted.settings).pipe(
+          Effect.flatMap((normalized) => withPromptReplacementTimes(current, normalized)),
+        );
         const resolved = yield* Effect.uninterruptibleMask(() =>
           Effect.gen(function* () {
             yield* bumpSecretWriteGeneration;

@@ -1290,6 +1290,26 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "provider-prompts",
+    title: msg("Shared prompts"),
+    to: "/settings/providers",
+    searchTerms: [
+      msg(
+        "Claude system prompt Codex developer prompt custom instructions all accounts import Markdown MD text files follow saved instructions without reconfirming",
+      ),
+    ],
+    providerSettingsOnly: true,
+  },
+  {
+    id: "provider-plugins",
+    title: msg("Plugins"),
+    to: "/settings/providers",
+    searchTerms: [
+      msg("Ponytail plugins GitHub marketplace install manage remove Claude Codex hooks"),
+    ],
+    providerSettingsOnly: true,
+  },
+  {
     id: "usage-providers",
     title: msg("Usage providers"),
     to: "/settings/providers",

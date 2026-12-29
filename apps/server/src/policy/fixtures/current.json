@@ -6,6 +6,7 @@
     "addProjectBaseDirectory": { "value": "", "locked": true },
     "agentFeedback": { "value": { "mode": "off" }, "locked": true },
     "autoResumeLimitedThreads": { "value": false, "locked": true },
+    "autoSwitchLimitedAccounts": { "value": false, "locked": true },
     "autoUpdateProviders": { "value": false, "locked": true },
     "automaticGitFetchInterval": { "value": 30000, "locked": true },
     "backgroundActivity": {
@@ -17,10 +18,12 @@
     "branchNameInstructions": { "value": "", "locked": true },
     "branchNamePrefix": { "value": "corp", "locked": false },
     "branchNamingMode": { "value": "static", "locked": true },
+    "claudeSystemPrompt": { "value": "", "locked": true },
     "cloudSpeechCredentials": {
       "value": { "openai": "", "xai": "", "openrouter": "", "elevenlabs": "" },
       "locked": true
     },
+    "codexDeveloperPrompt": { "value": "", "locked": true },
     "codexMcpToolApprovals": { "value": [], "locked": true },
     "continueThreadsAfterServerUpdate": { "value": true, "locked": true },
     "defaultAppearance": { "value": "", "locked": true },
@@ -67,6 +70,7 @@
     "offeredSourceControlProviders": { "value": {}, "locked": true },
     "previousWorktreesDirectories": { "value": [], "locked": true },
     "projectSettingsFolded": { "value": false, "locked": true },
+    "promptFollowThrough": { "value": true, "locked": true },
     "promptSuggestionsEnabled": { "value": true, "locked": true },
     "providerDisplayNamesMigrated": { "value": false, "locked": true },
     "providerHealthRefreshInterval": { "value": 300000, "locked": true },

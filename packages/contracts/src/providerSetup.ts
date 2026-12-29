@@ -14,6 +14,38 @@ export const ProviderSetupInput = Schema.Struct({
 });
 export type ProviderSetupInput = typeof ProviderSetupInput.Type;
 
+// The server constructs CLI arguments. Clients can select a plugin and a public
+// GitHub marketplace, never a command, local path, URL with credentials or flags.
+export const ProviderPluginId = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(180),
+  Schema.isPattern(/^[a-z0-9][a-z0-9._-]*@[a-z0-9][a-z0-9._-]*$/i),
+);
+export const ProviderPluginSource = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(180),
+  Schema.isPattern(/^(?:https:\/\/github\.com\/)?[a-z0-9][a-z0-9-]*\/[a-z0-9_][a-z0-9._-]*\/?$/i),
+);
+export const ProviderPluginRequest = Schema.Union([
+  Schema.Struct({ action: Schema.Literal("list"), instanceId: ProviderInstanceId }),
+  Schema.Struct({
+    action: Schema.Literal("install"),
+    instanceId: ProviderInstanceId,
+    pluginId: ProviderPluginId,
+    source: Schema.optionalKey(ProviderPluginSource),
+  }),
+  Schema.Struct({
+    action: Schema.Literals(["remove", "enable", "disable"]),
+    instanceId: ProviderInstanceId,
+    pluginId: ProviderPluginId,
+  }),
+]);
+export type ProviderPluginRequest = typeof ProviderPluginRequest.Type;
+export const ProviderPlugin = Schema.Struct({
+  id: ProviderPluginId,
+  version: Schema.NullOr(Schema.String),
+  enabled: Schema.Boolean,
+});
+export type ProviderPlugin = typeof ProviderPlugin.Type;
+
 const SetupOperationId = TrimmedNonEmptyString.check(Schema.isMaxLength(128));
 // Environments supply these and clients open them, so a `javascript:` URL would run as the client.
 export const SignInUrl = TrimmedNonEmptyString.check(

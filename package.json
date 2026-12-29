@@ -5,6 +5,7 @@
   "scripts": {
     "prepare": "vp config --no-agent",
     "build": "pnpm --dir apps/desktop-rust exec vp pack && pnpm --dir apps/web exec vp build --config ../desktop-rust/desktop.vite.ts && cargo build --manifest-path apps/desktop-rust/Cargo.toml --release --locked",
+    "package:linux": "bash apps/desktop-rust/package-linux.sh",
     "test": "node --test apps/desktop-rust/src/usage.test.mjs && pnpm --dir apps/server exec vp test run --config ../desktop-rust/vite.config.ts src/provider/VendorCliInstallation.test.ts && cargo test --manifest-path apps/desktop-rust/Cargo.toml --release --locked"
   },
   "devDependencies": {

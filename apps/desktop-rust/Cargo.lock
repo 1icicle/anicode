@@ -4,10 +4,13 @@ version = 4
 
 [[package]]
 name = "anicode"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
+ "dirs",
+ "gdk-pixbuf",
  "open",
  "rfd",
+ "rustix",
  "serde",
  "serde_json",
  "tao",

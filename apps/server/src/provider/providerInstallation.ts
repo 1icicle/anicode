@@ -3,6 +3,8 @@ import {
   type ProviderInstallCancelInput,
   type ProviderInstallState,
   type ProviderSetupInput,
+  type ProviderPlugin,
+  type ProviderPluginRequest,
   ProviderSetupError,
 } from "@t3tools/contracts/providerSetup";
 import { AntigravitySettings, ClaudeSettings, CodexSettings } from "@t3tools/contracts/settings";
@@ -16,6 +18,9 @@ import * as Path from "effect/Path";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as Semaphore from "effect/Semaphore";
+import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import { manageProviderPlugins } from "./providerPlugins.ts";
 
 import * as CodexInstallation from "./CodexInstallation.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -42,6 +47,9 @@ const isTerminal = (state: ProviderInstallState) =>
 export class ProviderInstallation extends Context.Service<
   ProviderInstallation,
   {
+    readonly plugins: (
+      input: ProviderPluginRequest,
+    ) => Effect.Effect<ReadonlyArray<ProviderPlugin>, ProviderSetupError>;
     readonly start: (
       input: ProviderSetupInput,
     ) => Effect.Effect<ProviderInstallState, ProviderSetupError>;
@@ -384,7 +392,34 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
     return state;
   });
 
-  return { start, cancel, subscribe, remove };
+  // Two accounts may share a home. Keep marketplace and plugin writes in order.
+  const pluginLock = yield* Semaphore.make(1);
+  const pluginServices = yield* Effect.context<
+    Path.Path | FileSystem.FileSystem | ChildProcessSpawner.ChildProcessSpawner
+  >();
+  const plugins = Effect.fn("ProviderInstallation.plugins")(function* (
+    input: ProviderPluginRequest,
+  ) {
+    const instance = yield* instances.getInstance(input.instanceId);
+    const entry = (yield* readEntries(input.instanceId, "plugins"))[input.instanceId];
+    if (!entry || instance?.driverKind !== entry.driver) {
+      return yield* new ProviderSetupError({
+        instanceId: input.instanceId,
+        operation: "plugins",
+        detail: "Select an available provider account.",
+      });
+    }
+    const result = yield* manageProviderPlugins(
+      input,
+      entry,
+      codexInstallation.acquire().pipe(Effect.map((cli) => cli.executablePath)),
+    ).pipe(Effect.scoped, Effect.provide(pluginServices));
+    if (input.action !== "list")
+      yield* providers.refreshInstance(input.instanceId).pipe(Effect.ignore({ log: true }));
+    return result;
+  }, pluginLock.withPermit);
+
+  return { start, cancel, subscribe, remove, plugins };
 });
 
 export const layer = Layer.effect(ProviderInstallation, make());

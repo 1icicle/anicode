@@ -63,3 +63,28 @@ export function resolveSelectedProviderEnvironmentId(
     )[0]?.environmentId ?? null
   );
 }
+
+// Read the batch before changing the draft. A bad file must never leave a partial prompt.
+export async function readPromptFiles(
+  files: readonly File[],
+): Promise<
+  { error: "size" } | { error: "file"; name: string } | { error?: undefined; text: string }
+> {
+  if (files.reduce((total, file) => total + file.size, 0) > 1024 * 1024) {
+    return { error: "size" };
+  }
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  const parts: string[] = [];
+  for (const file of files) {
+    try {
+      const text = decoder.decode(await file.arrayBuffer()).replace(/\r\n?/g, "\n");
+      if (!text.trim() || /\p{Cc}/u.test(text.replace(/[\t\n]/g, "")) || text.startsWith("%PDF-")) {
+        return { error: "file", name: file.name };
+      }
+      parts.push(text.replace(/^\n+|\n+$/g, ""));
+    } catch {
+      return { error: "file", name: file.name };
+    }
+  }
+  return { text: parts.join("\n\n") };
+}

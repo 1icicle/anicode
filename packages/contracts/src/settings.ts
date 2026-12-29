@@ -1562,6 +1562,13 @@ export const ServerSettings = Schema.Struct({
   telemetryTierUpdatedAt: Schema.optionalKey(IsoDateTime),
   enableProviderUpdateChecks: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   autoUpdateProviders: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  // One prompt per driver, shared by every account on this environment.
+  claudeSystemPrompt: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  codexDeveloperPrompt: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  promptFollowThrough: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  // Server-owned cutoffs keep prior native sessions out of subsequent turns after a prompt change.
+  claudeSystemPromptReplacedAt: Schema.optionalKey(Schema.Int),
+  codexDeveloperPromptReplacedAt: Schema.optionalKey(Schema.Int),
   continueThreadsAfterServerUpdate: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(true)),
   ),
@@ -2383,6 +2390,9 @@ export const ServerSettingsPatch = Schema.Struct({
   telemetryTierUpdatedAt: Schema.optionalKey(IsoDateTime),
   enableProviderUpdateChecks: Schema.optionalKey(Schema.Boolean),
   autoUpdateProviders: Schema.optionalKey(Schema.Boolean),
+  claudeSystemPrompt: Schema.optionalKey(Schema.String),
+  codexDeveloperPrompt: Schema.optionalKey(Schema.String),
+  promptFollowThrough: Schema.optionalKey(Schema.Boolean),
   continueThreadsAfterServerUpdate: Schema.optionalKey(Schema.Boolean),
   keepAwakeWhileAgentsWork: Schema.optionalKey(Schema.Boolean),
   requireConnectDeviceApproval: Schema.optionalKey(Schema.Boolean),
@@ -2601,6 +2611,9 @@ export function requiredScopesForServerSettingsPatch(
       key === "textGenerators" ||
       key === "secretProviders" ||
       key === "autoUpdateProviders" ||
+      key === "claudeSystemPrompt" ||
+      key === "codexDeveloperPrompt" ||
+      key === "promptFollowThrough" ||
       // A server is a command T3 runs for every agent, like a provider binary.
       key === "mcpServers"
     ) {

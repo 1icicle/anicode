@@ -113,6 +113,8 @@ import {
 } from "../ui/empty";
 import { ScrollArea } from "../ui/scroll-area";
 import { Switch } from "../ui/switch";
+import { ProviderPlugins } from "./ProviderPlugins";
+import { ProviderPrompts } from "./ProviderPrompts";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { AddProviderInstanceDialog } from "./AddProviderInstanceDialog";
@@ -359,6 +361,8 @@ function ProviderSettingsPanelContent(target: ProviderSettingsTarget) {
     if (
       !target.scoped &&
       (searchTargetId === searchableSetting("provider-health-check-interval").id ||
+        searchTargetId === searchableSetting("provider-prompts").id ||
+        searchTargetId === searchableSetting("provider-plugins").id ||
         searchTargetId === searchableSetting("provider-auto-update").id ||
         searchTargetId === searchableSetting("usage-providers").id) &&
       !selectedEnvironmentCanRenderSettings &&
@@ -987,6 +991,21 @@ export function EnvironmentProviderSettings({
           </div>
         </SettingsGroup>
       </SettingsSection>
+
+      <ProviderPrompts
+        key={environmentId}
+        settings={settings}
+        updateSettings={updateSettings}
+        readOnly={readOnly || !canManageProviders}
+      />
+
+      <ProviderPlugins
+        key={`${environmentId}-${selectedRow?.instanceId}`}
+        environmentId={environmentId}
+        providers={serverProviders}
+        activeInstanceId={selectedRow?.instanceId}
+        readOnly={readOnly || !canManageProviders}
+      />
 
       <UsageProviderSettings
         key={environmentId}

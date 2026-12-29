@@ -111,6 +111,83 @@ function strictSecretReferencePaths(
 }
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings", (it) => {
+  it.effect("keeps shared prompts across account changes and a fresh settings service", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const shared = {
+        claudeSystemPrompt: "# Claude\n\nKeep this instruction.",
+        codexDeveloperPrompt: "    Indented example\n" + "Be precise. 🗒️\n".repeat(400),
+      };
+      const initial = yield* service.updateSettings(shared);
+      yield* TestClock.adjust("1 second");
+      yield* service.updateSettings(shared);
+      const instanceId = ProviderInstanceId.make("codex_work");
+      yield* service.updateProviderInstance({
+        operation: "upsert",
+        instanceId,
+        instance: { driver: ProviderDriverKind.make("codex"), displayName: "Work", config: {} },
+      });
+      yield* service.updateSettings({ responseStreamingMode: "turn" });
+      const reloaded = yield* Effect.gen(function* () {
+        return yield* (yield* ServerSettingsModule.ServerSettingsService).getSettings;
+      }).pipe(
+        Effect.provide(
+          Layer.fresh(ServerSettingsModule.layer).pipe(
+            Layer.provide(Layer.merge(ServerSecretStore.layer, ManagedPolicy.layerTest())),
+          ),
+        ),
+      );
+      assert.equal(reloaded.providerInstances[instanceId]?.displayName, "Work");
+      assert.equal(reloaded.claudeSystemPrompt, shared.claudeSystemPrompt);
+      assert.equal(reloaded.codexDeveloperPrompt, shared.codexDeveloperPrompt);
+      assert.equal(reloaded.claudeSystemPromptReplacedAt, initial.claudeSystemPromptReplacedAt);
+      assert.equal(reloaded.codexDeveloperPromptReplacedAt, initial.codexDeveloperPromptReplacedAt);
+      const cleared = yield* service.updateSettings({ codexDeveloperPrompt: "" });
+      assert.isAbove(
+        cleared.codexDeveloperPromptReplacedAt!,
+        initial.codexDeveloperPromptReplacedAt!,
+      );
+      assert.equal(cleared.claudeSystemPromptReplacedAt, initial.claudeSystemPromptReplacedAt);
+      assert.equal(cleared.codexDeveloperPrompt, "");
+      assert.equal(cleared.claudeSystemPrompt, shared.claudeSystemPrompt);
+      const replaced = yield* service.updateSettings({ claudeSystemPrompt: "Replacement" });
+      assert.isAbove(replaced.claudeSystemPromptReplacedAt!, initial.claudeSystemPromptReplacedAt!);
+      const fs = yield* FileSystem.FileSystem;
+      const { settingsPath } = yield* ServerConfig.ServerConfig;
+      const disk = yield* fs.readFileString(settingsPath);
+      assert.include(disk, "Replacement");
+      assert.notInclude(disk, "Keep this instruction.");
+      assert.notInclude(disk, "Indented example");
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect("isolates a previously configured Claude prompt once when upgrading", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const { settingsPath } = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      yield* fs.writeFileString(
+        settingsPath,
+        JSON.stringify({ claudeSystemPrompt: "Keep my prompt" }),
+      );
+      const initial = yield* service.getSettings;
+      assert.equal(initial.claudeSystemPrompt, "Keep my prompt");
+      assert.isNumber(initial.claudeSystemPromptReplacedAt);
+      assert.isUndefined(initial.codexDeveloperPromptReplacedAt);
+      yield* TestClock.adjust("1 minute");
+      const saved = yield* service.updateSettings({ responseStreamingMode: "turn" });
+      assert.equal(saved.claudeSystemPromptReplacedAt, initial.claudeSystemPromptReplacedAt);
+      const disk = yield* decodeServerSettingsJson(yield* fs.readFileString(settingsPath));
+      assert.equal(disk.claudeSystemPromptReplacedAt, initial.claudeSystemPromptReplacedAt);
+      const toggled = yield* service.updateSettings({ promptFollowThrough: false });
+      assert.isAbove(toggled.claudeSystemPromptReplacedAt!, saved.claudeSystemPromptReplacedAt!);
+      assert.isUndefined(toggled.codexDeveloperPromptReplacedAt);
+      assert.equal(toggled.claudeSystemPrompt, "Keep my prompt");
+      const persisted = yield* decodeServerSettingsJson(yield* fs.readFileString(settingsPath));
+      assert.isFalse(persisted.promptFollowThrough);
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
   it.effect("persists and revokes one Codex tool approval without losing another", () =>
     Effect.gen(function* () {
       const service = yield* ServerSettingsModule.ServerSettingsService;

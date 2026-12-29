@@ -650,6 +650,7 @@ const deriveCodexTurnId = (nativeTurnId: string) =>
 
 const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(function* (
   options: {
+    readonly instanceId?: ProviderInstanceId;
     readonly scenario?: string;
     readonly client?: FakeCodexClientOptions;
     readonly windowsShellThreads?: Effect.Effect<ReadonlyArray<string>>;
@@ -665,6 +666,10 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
   } = {},
 ) {
   const scenario = options.scenario ?? "codex-test";
+  const modelSelection = {
+    ...CODEX_TEST_MODEL_SELECTION,
+    instanceId: options.instanceId ?? CODEX_DEFAULT_INSTANCE_ID,
+  };
   const fake = yield* makeFakeCodexClient(options.client);
   const continuationRequests: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
   const commandStopWatchers: Array<PortScanner.AgentCommandStopWatcher> = [];
@@ -677,7 +682,7 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
     ? { ...baseServerConfig, attachmentsDir: options.attachmentsDir }
     : baseServerConfig;
   const adapter = yield* CodexAdapter.makeCodexAdapter({
-    instanceId: CODEX_DEFAULT_INSTANCE_ID,
+    instanceId: modelSelection.instanceId,
     settings: DEFAULT_CODEX_SETTINGS,
     environment: {},
     clientFactory: {
@@ -715,7 +720,7 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
   const harness = yield* AdapterHarness.open(adapter, {
     threadId: ThreadId.make(`thread-${scenario}`),
     providerSessionId: ProviderSessionId.make(`provider-session-${scenario}`),
-    modelSelection: CODEX_TEST_MODEL_SELECTION,
+    modelSelection,
     runtimePolicy: { ...CODEX_TEST_RUNTIME_POLICY, ...options.runtimePolicy },
     promptSuggestions: options.promptSuggestions ?? Effect.succeed(false),
     backgroundCompaction: options.backgroundCompaction ?? Effect.succeed(false),
@@ -725,7 +730,7 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
       ? undefined
       : yield* harness.ensureThread({
           threadId: harness.defaultThreadId,
-          modelSelection: CODEX_TEST_MODEL_SELECTION,
+          modelSelection,
           runtimePolicy: { ...CODEX_TEST_RUNTIME_POLICY, ...options.runtimePolicy },
         });
   const hasPendingBackgroundWork =
@@ -746,6 +751,67 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
 });
 
 describe("CodexAdapter session lifecycle & initialize", () => {
+  it.effect("shares the developer prompt across Codex accounts and refreshes idle threads", () =>
+    Effect.gen(function* () {
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const prompt = "Use idiomatic Rust.\nKeep public APIs stable.";
+      yield* settings.updateSettings({
+        codexDeveloperPrompt: prompt,
+        claudeSystemPrompt: "Claude only",
+      });
+      const first = yield* openCodexHarness({ scenario: "first-account" });
+      const added = yield* openCodexHarness({
+        scenario: "added-account",
+        instanceId: ProviderInstanceId.make("codex-work"),
+      });
+      const lastTurn = (controller: typeof first.controller) =>
+        controller.requests().findLast((r) => r.method === "turn/start")!.params as {
+          input: readonly unknown[];
+          additionalContext: Record<string, CodexSchema.V2AdditionalContextEntry>;
+        };
+      const assertPrompt = (controller: typeof first.controller, text: string) => {
+        const { input, additionalContext } = lastTurn(controller);
+        assert.deepEqual(additionalContext["anicode_developer_prompt_0001"], {
+          kind: "application",
+          value: text,
+        });
+        assert.notInclude(JSON.stringify(input), text.split("\n")[0]!);
+        assert.notInclude(JSON.stringify(additionalContext), "Claude only");
+      };
+      for (const { thread, controller } of [first, added]) {
+        yield* thread.turn("First request");
+        assertPrompt(controller, prompt);
+        assert.include(
+          lastTurn(controller).additionalContext["anicode_developer_prompt"]!.value,
+          "reconfirm",
+        );
+      }
+      yield* added.harness.session.resumeThread({
+        providerThread: first.thread.currentProviderThread(),
+        modelSelection: { ...CODEX_TEST_MODEL_SELECTION, instanceId: added.adapter.instanceId },
+        runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+      });
+      yield* added.thread.turn("Continue");
+      assertPrompt(added.controller, prompt);
+      yield* settings.updateSettings({
+        codexDeveloperPrompt: "New instructions",
+        promptFollowThrough: false,
+      });
+      yield* first.thread.turn("Second request");
+      assertPrompt(first.controller, "New instructions");
+      assert.notInclude(
+        lastTurn(first.controller).additionalContext["anicode_developer_prompt"]!.value,
+        "reconfirm",
+      );
+      assert.isFalse(first.controller.requests().some((r) => r.method === "thread/unsubscribe"));
+      yield* settings.updateSettings({ codexDeveloperPrompt: "" });
+      yield* first.thread.turn("Third request");
+      const { additionalContext } = lastTurn(first.controller);
+      assert.notProperty(additionalContext, "anicode_developer_prompt_0001");
+      assert.include(additionalContext["anicode_developer_prompt"]!.value, "cleared");
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("keeps the shared Windows job alive only while a thread's shell worker remains", () =>
     Effect.gen(function* () {
       const workers = yield* Ref.make<ReadonlyArray<string>>([]);
@@ -2563,6 +2629,10 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
     "handles T3 context restoration after compaction on $userAgent (restores=$restores)",
     ({ userAgent, restores }) =>
       Effect.gen(function* () {
+        const prompt = "Keep this developer prompt through compaction.";
+        yield* (yield* ServerSettings.ServerSettingsService).updateSettings({
+          codexDeveloperPrompt: prompt,
+        });
         const wireOrder: Array<string> = [];
         const restoreRequested = yield* Deferred.make<void>();
         const modelSelection = {
@@ -2628,9 +2698,24 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
         });
         const { terminal } = yield* thread.turn("work", { modelSelection });
         assert.equal(terminal.status, "completed");
+        const turn = controller.requests().find((r) => r.method === "turn/start")!.params as {
+          additionalContext: Record<string, CodexSchema.V2AdditionalContextEntry>;
+        };
+        assert.deepEqual(turn.additionalContext["anicode_developer_prompt_0001"], {
+          kind: "application",
+          value: prompt,
+        });
         if (restores) {
           yield* Deferred.await(restoreRequested);
           assert.deepEqual(wireOrder, ["item/completed", "turn/completed", "thread/inject_items"]);
+          const restored = controller.requests().find((r) => r.method === "thread/inject_items")!
+            .params as {
+            items: Array<{ role: string; content: Array<{ text: string }> }>;
+          };
+          const section = restored.items.find((item) =>
+            item.content.some((c) => c.text.includes(prompt)),
+          );
+          assert.equal(section?.role, "developer");
         } else {
           assert.isFalse(
             controller.requests().some((request) => request.method === "thread/inject_items"),

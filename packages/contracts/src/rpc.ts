@@ -71,6 +71,8 @@ import {
   ProviderAuthRemoveMethodInput,
   ProviderAuthRespondInput,
   ProviderInstallCancelInput,
+  ProviderPlugin,
+  ProviderPluginRequest,
   ProviderInstallState,
   ProviderSetupError,
   ProviderSetupInput,
@@ -600,6 +602,7 @@ export const WS_METHODS = {
   providerInstallCancel: "provider.install.cancel",
   providerInstallSubscribe: "provider.install.subscribe",
   providerInstallRemove: "provider.install.remove",
+  providerPlugins: "provider.plugins",
 
   vcsPull: "vcs.pull",
   vcsRefreshStatus: "vcs.refreshStatus",
@@ -996,6 +999,12 @@ const WsProviderInstallSubscribeRpc = Rpc.make(WS_METHODS.providerInstallSubscri
   success: ProviderInstallState,
   error: ProviderSetupRpcError,
   stream: true,
+});
+
+const WsProviderPluginsRpc = Rpc.make(WS_METHODS.providerPlugins, {
+  payload: ProviderPluginRequest,
+  success: Schema.Array(ProviderPlugin),
+  error: ProviderSetupRpcError,
 });
 
 const WsProviderInstallRemoveRpc = Rpc.make(WS_METHODS.providerInstallRemove, {
@@ -2833,6 +2842,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsProviderInstallCancelRpc,
   WsProviderInstallSubscribeRpc,
   WsProviderInstallRemoveRpc,
+  WsProviderPluginsRpc,
   WsServerUpdateServerRpc,
   WsServerGetNpmReleaseRpc,
   WsServerUpdateServerWithProgressRpc,

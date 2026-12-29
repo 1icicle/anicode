@@ -34,7 +34,9 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "target\MicrosoftEdgeWebview2Setup.exe"; Flags: dontcopy
-Source: "target\portable\Anicode\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "target\portable\Anicode\*"; DestDir: "{app}"; Excludes: "\runtime\dist\client\.vite"; Flags: ignoreversion recursesubdirs createallsubdirs
+; Wine marks dot directories hidden, which excludes the Vite asset manifest from wildcards.
+Source: "target\portable\Anicode\runtime\dist\client\.vite\manifest.json"; DestDir: "{app}\runtime\dist\client\.vite"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\Anicode"; Filename: "{app}\Anicode.exe"; WorkingDir: "{app}"; AppUserModelID: "{#Identity}"

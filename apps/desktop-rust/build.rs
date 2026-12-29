@@ -1,6 +1,9 @@
 use std::{env, path::PathBuf, process::Command};
 
 fn main() {
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
+        return;
+    }
     println!("cargo:rerun-if-changed=brand/anicode.ico");
     println!("cargo:rerun-if-changed=brand/anicode.rc");
     let out = PathBuf::from(env::var_os("OUT_DIR").expect("missing Cargo output directory"));
@@ -14,7 +17,11 @@ fn main() {
             .arg("brand/anicode.rc");
         cmd
     } else {
-        let mut cmd = Command::new("windres");
+        let mut cmd = Command::new(if cfg!(target_os = "linux") {
+            "x86_64-w64-mingw32-windres"
+        } else {
+            "windres"
+        });
         cmd.args(["-i", "brand/anicode.rc", "-O", "coff", "-o"])
             .arg(&asset);
         cmd

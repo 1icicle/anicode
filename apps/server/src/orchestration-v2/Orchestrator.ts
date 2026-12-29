@@ -1914,6 +1914,39 @@ function providerThreadPredatesBoundary(
   );
 }
 
+// A native conversation can retain instructions in both messages and compaction summaries.
+// Use the same boundary as /clear once per change, including across account switches and restarts.
+function needsFreshPromptContext(
+  projection: Pick<
+    OrchestrationV2ThreadProjection,
+    "providerThreads" | "thread" | "runs" | "turnItems"
+  >,
+  driver: string,
+  settings: Pick<
+    ServerSettingsValue,
+    "claudeSystemPromptReplacedAt" | "codexDeveloperPromptReplacedAt"
+  >,
+): boolean {
+  const cutoff =
+    driver === "claudeAgent"
+      ? settings.claudeSystemPromptReplacedAt
+      : driver === "codex"
+        ? settings.codexDeveloperPromptReplacedAt
+        : undefined;
+  if (cutoff === undefined) return false;
+  const boundary = contextBoundaryOrdinal(projection);
+  return projection.providerThreads.some(
+    (row) =>
+      row.driver === driver &&
+      row.appThreadId === projection.thread.id &&
+      row.ownerNodeId === null &&
+      (row.firstRunOrdinal !== null || row.nativeThreadRef !== null) &&
+      DateTime.toEpochMillis(row.createdAt) < cutoff &&
+      !providerThreadPredatesBoundary(row, boundary) &&
+      !startedByScheduledFreshRun(projection, row),
+  );
+}
+
 /** A provider that hosts one native thread per session keeps the old conversation alive otherwise. */
 function sessionsReleasedByFreshContext(
   projection: Pick<OrchestrationV2ThreadProjection, "providerSessions">,
@@ -3278,7 +3311,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       );
       const followsCurrent = followsCurrentConversation(queuedMessage);
-      const freshContext = queuedRun.freshContext === true;
+      // Recheck at delivery. The prompt may have changed while waiting, or a previous
+      // queued send may already have started the new conversation.
+      const promptChanged =
+        queuedMessage.createdBy === "user" &&
+        queuedMessage.notification === undefined &&
+        needsFreshPromptContext(projection, targetAdapter.driver, settings);
+      const freshContext = queuedRun.freshContext === true || promptChanged;
       // A scheduled fresh run is a side conversation, so it must not drop the fork's context.
       const supersededForkTransfer =
         freshContext && queuedMessage.scheduledTaskId === undefined
@@ -3320,7 +3359,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             )[0]
         : freshContext &&
             // The reserved row belongs to the instance the run queued on, which may have changed.
-            (storedProviderThread.providerInstanceId !== queuedRun.providerInstanceId ||
+            (promptChanged ||
+              storedProviderThread.providerInstanceId !== queuedRun.providerInstanceId ||
               storedProviderThread.firstRunOrdinal !== null ||
               storedProviderThread.nativeThreadRef !== null)
           ? undefined
@@ -3438,7 +3478,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ]);
       // A busy session left behind by a user's fresh run would wake on its background work and
       // take turns outside the new conversation, so it ends; its release reports that work.
-      const endsBusySessions = freshContext && queuedMessage.scheduledTaskId === undefined;
+      const endsBusySessions =
+        queuedRun.freshContext === true && queuedMessage.scheduledTaskId === undefined;
       const busySessionIds = new Set<ProviderSessionId>();
       for (const session of endsBusySessions ? [] : releasableSessions) {
         if (yield* sessionHasBackgroundWork(session, projection.providerThreads)) {
@@ -3447,11 +3488,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       // Nobody waits on a queued start to refuse it. A handoff runs in its own session, so a
       // busy one stays up; a restart resumes the busy session's native thread, so wait instead.
-      // A fresh run resumes nothing, so it never waits.
+      // An implicit prompt change also waits for background work instead of ending it.
       if (
         busySessionIds.size > 0 &&
-        !freshContext &&
-        switchPlan?.transition.type === "restart_and_resume"
+        (promptChanged || (!freshContext && switchPlan?.transition.type === "restart_and_resume"))
       ) {
         yield* Effect.logInfo(
           "Holding the queue: the replaced provider session still runs background work",
@@ -3733,6 +3773,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : "automatic-queue";
       const startingRun: OrchestrationV2Run = {
         ...queuedRun,
+        ...(freshContext ? { freshContext: true } : {}),
         providerThreadId: queuedProviderThread.id,
         ordinal,
         status: "starting",
@@ -9288,7 +9329,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       dispatchMode = { type: "queue_after_active" };
     }
-    const freshContext = command.freshContext === true;
+    let freshContext = command.freshContext === true;
+    if (
+      !freshContext &&
+      command.createdBy === "user" &&
+      command.notification === undefined &&
+      projection.providerThreads.length > 0
+    ) {
+      const settings = yield* serverSettings.getSettings.pipe(Effect.orDie);
+      if (
+        settings.claudeSystemPromptReplacedAt !== undefined ||
+        settings.codexDeveloperPromptReplacedAt !== undefined
+      ) {
+        const adapter = yield* providerAdapters
+          .get(modelSelection.instanceId)
+          .pipe(mapDispatchError(command));
+        freshContext = needsFreshPromptContext(projection, adapter.driver, settings);
+      }
+    }
     // A result is asked of one whole turn, so a send that declares one never joins a running turn.
     // A run that continues one cut short still owes that run's result.
     const continuedRunId =
@@ -9806,7 +9864,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const now = yield* DateTime.now;
       const ordinal = nextRunOrdinal(projection);
       const runId = idAllocator.derive.run({ threadId: command.threadId, ordinal });
-      const targetProviderThread = freshContext
+      const targetProviderThread = command.freshContext
         ? undefined
         : modelSelection.instanceId === queueProviderThread.providerInstanceId
           ? queueProviderThread
@@ -9985,7 +10043,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? {}
           : { usageLimitContinuationOfRunId: command.usageLimitContinuationOfRunId }),
         ...(continuedTaskId === undefined ? {} : { delegatedTaskId: continuedTaskId }),
-        ...(freshContext ? { freshContext: true } : {}),
+        ...(command.freshContext ? { freshContext: true } : {}),
         ...output,
       };
       const attempt: OrchestrationV2RunAttempt = {
